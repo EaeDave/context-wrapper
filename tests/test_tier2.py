@@ -124,7 +124,11 @@ def _make_diarize_test(
         settings = MagicMock()
         settings.hf_token = "tok"
         settings.device = "cpu"
-        with patch.object(diarize_mod.gc, "collect", gc_collect or MagicMock()):
+        audio = {"waveform": MagicMock(), "sample_rate": 16_000}
+        with (
+            patch.object(diarize_mod, "_load_pcm16_waveform", return_value=audio),
+            patch.object(diarize_mod.gc, "collect", gc_collect or MagicMock()),
+        ):
             diarize_mod.diarize(wav, settings, num_speakers=num_speakers)
     finally:
         if original_pyannote is not None:

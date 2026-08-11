@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import gc
+import wave
 from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -23,6 +24,22 @@ _STEP_LABELS = {
     "embeddings": "Comparando características vocais",
     "discrete_diarization": "Montando turnos dos falantes",
 }
+
+
+def _load_pcm16_waveform(path: Path):
+    """Read our normalized WAV without relying on TorchCodec's native ABI."""
+    import numpy as np
+    import torch
+
+    with wave.open(str(path), "rb") as wav:
+        if wav.getsampwidth() != 2:
+            raise RuntimeError(f"WAV não é PCM 16-bit: {path}")
+        channels = wav.getnchannels()
+        sample_rate = wav.getframerate()
+        samples = np.frombuffer(wav.readframes(wav.getnframes()), dtype="<i2")
+
+    waveform = samples.reshape(-1, channels).T.astype(np.float32) / 32768.0
+    return {"waveform": torch.from_numpy(waveform), "sample_rate": sample_rate}
 
 
 def diarize(
@@ -83,10 +100,14 @@ def diarize(
                 fraction = min(max(completed / total, 0.0), 1.0)
             on_progress(step_name, _STEP_LABELS.get(step_name, step_name), fraction)
 
+        # pyannote otherwise asks TorchCodec to decode even our already-normalized
+        # PCM WAV. Passing samples directly avoids fragile FFmpeg/CUDA native ABI
+        # coupling (for example a cu13 TorchCodec with the project's cu128 Torch).
+        audio = _load_pcm16_waveform(wav)
         if num_speakers > 0:
-            output = pipe(str(wav), num_speakers=num_speakers, hook=hook)
+            output = pipe(audio, num_speakers=num_speakers, hook=hook)
         else:
-            output = pipe(str(wav), hook=hook)
+            output = pipe(audio, hook=hook)
 
         # pyannote 4.x: DiarizeOutput(speaker_diarization, speaker_embeddings, ...).
         # Pipelines legacy (3.x) retornam a Annotation diretamente, sem embeddings.

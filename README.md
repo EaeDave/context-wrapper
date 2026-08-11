@@ -138,6 +138,12 @@ gravação (OBS) ──> wav 16k ──> transcrição + diarização ──> LL
 uv sync
 ```
 
+Ou valide os pré-requisitos e instale todas as dependências Python/frontend com:
+
+```sh
+./scripts/setup.sh
+```
+
 ### 1. Token Hugging Face (diarização)
 
 1. Crie um token em <https://hf.co/settings/tokens>
