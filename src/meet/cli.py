@@ -10,12 +10,22 @@ import typer
 from rich.console import Console
 from rich.table import Table
 
-app = typer.Typer(help="Pipeline gravação → transcript → action items")
+app = typer.Typer(
+    help="Pipeline gravação → transcript → action items",
+    invoke_without_command=True,
+)
 speakers_app = typer.Typer(help="Gerenciar banco de vozes")
 app.add_typer(speakers_app, name="speakers")
 
 console = Console()
 err_console = Console(stderr=True)
+
+
+@app.callback()
+def main(ctx: typer.Context) -> None:
+    """Abre a interface web quando nenhum subcomando é informado."""
+    if ctx.invoked_subcommand is None:
+        serve()
 
 
 # ---------------------------------------------------------------------------

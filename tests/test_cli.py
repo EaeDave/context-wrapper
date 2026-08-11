@@ -25,6 +25,14 @@ def test_cli_help_exits_zero() -> None:
     assert "process" in result.stdout.lower() or "Pipeline" in result.stdout
 
 
+def test_cli_without_command_starts_server() -> None:
+    with patch("meet.cli.serve") as mock_serve:
+        result = runner.invoke(app)
+
+    assert result.exit_code == 0
+    mock_serve.assert_called_once_with()
+
+
 def test_process_missing_file_exits_1(tmp_path: Path) -> None:
     missing = tmp_path / "nope.mkv"
     result = runner.invoke(app, ["process", str(missing)])

@@ -248,7 +248,8 @@ real (SSE), revisar transcript/fatos/action items com evidência, gerenciar
 tarefas no Task Studio, exportar contexto para outra LLM, nomear falantes e
 buscar no histórico (inline + paleta `Ctrl+K`).
 
-O frontend precisa ser compilado uma vez (e a cada mudança em `frontend/`):
+O frontend é compilado automaticamente pelo Hatch no primeiro `uv run` e ao
+reconstruir o pacote. Para compilá-lo manualmente durante o desenvolvimento:
 
 ```sh
 cd frontend && bun install && bun run build   # gera src/meet/web/dist/
@@ -310,8 +311,9 @@ Env vars (`HF_TOKEN`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `MEET_LLM_PROVIDER`
 
 ## Testes e CI
 
-O pacote wheel **exige** o frontend compilado em `src/meet/web/dist/`
-(force-include no hatch; a pasta é gitignored). Em clone limpo:
+O build Hatch compila e inclui automaticamente o frontend em
+`src/meet/web/dist/` (a pasta é gitignored). A CI também valida as etapas
+separadamente:
 
 ```sh
 cd frontend && bun install && bun run build   # obrigatório antes do wheel/pytest de empacote
