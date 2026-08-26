@@ -4,17 +4,23 @@ Anthropic e OpenAI usam o mesmo arquivo; locks por módulo permitiam
 que um provider apagasse a chave do outro em corrida.
 
 ``exclusive()`` segura o lock entre processos durante read-refresh-write
-(tokens OAuth rotativos de uso único).
+(tokens OAuth rotativos de uso único), em POSIX e Windows.
 """
 
 from __future__ import annotations
 
-import fcntl
 import json
+import os
 import threading
+import time
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Iterator
+
+if os.name == "nt":
+    import msvcrt
+else:
+    import fcntl
 
 # RLock: mesma thread pode reentrar se helper público for chamado sob exclusive.
 _THREAD_LOCK = threading.RLock()
@@ -22,16 +28,36 @@ _THREAD_LOCK = threading.RLock()
 
 @contextmanager
 def exclusive(path: Path) -> Iterator[None]:
-    """Lock de processo (fcntl) + thread — seções críticas multi-passo."""
+    """Lock de processo + thread — seções críticas multi-passo."""
     path.parent.mkdir(parents=True, exist_ok=True)
     lock_path = path.with_name(path.name + ".lock")
     with _THREAD_LOCK:
-        with open(lock_path, "a+", encoding="utf-8") as lock_f:
-            fcntl.flock(lock_f.fileno(), fcntl.LOCK_EX)
+        with open(lock_path, "a+b") as lock_f:
+            if os.name == "nt":
+                # msvcrt.locking exige que o byte bloqueado já exista.
+                lock_f.seek(0, 2)
+                if lock_f.tell() == 0:
+                    lock_f.write(b"\0")
+                    lock_f.flush()
+                lock_f.seek(0)
+                # LK_LOCK só tenta por ~10 s; polling evita falhar em refresh
+                # HTTP que demore mais que isso.
+                while True:
+                    try:
+                        msvcrt.locking(lock_f.fileno(), msvcrt.LK_NBLCK, 1)
+                        break
+                    except OSError:
+                        time.sleep(0.05)
+            else:
+                fcntl.flock(lock_f.fileno(), fcntl.LOCK_EX)
             try:
                 yield
             finally:
-                fcntl.flock(lock_f.fileno(), fcntl.LOCK_UN)
+                lock_f.seek(0)
+                if os.name == "nt":
+                    msvcrt.locking(lock_f.fileno(), msvcrt.LK_UNLCK, 1)
+                else:
+                    fcntl.flock(lock_f.fileno(), fcntl.LOCK_UN)
 
 
 def _read_all(path: Path) -> dict:
