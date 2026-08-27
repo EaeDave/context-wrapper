@@ -112,6 +112,12 @@ function ProgressStepper({
                 >
                   {step.label}
                 </p>
+                {step.state === "running" &&
+                  typeof activeStepPercent === "number" && (
+                    <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
+                      {Math.round(activeStepPercent)}%
+                    </span>
+                  )}
                 {typeof step.elapsed_seconds === "number" && (
                   <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
                     {formatElapsed(step.elapsed_seconds)}

@@ -22,6 +22,7 @@ def _process_plan(*, no_llm: bool, import_media: bool) -> tuple[StepSpec, ...]:
     steps.extend(
         (
             StepSpec("audio", "Preparar áudio", 7.0),
+            StepSpec("model", "Carregar modelo Whisper", 8.0),
             StepSpec("transcribe", "Transcrever áudio", 55.0),
             StepSpec("diarize", "Identificar falantes", 22.0),
             StepSpec("speakers", "Reconhecer vozes", 4.0),
@@ -142,7 +143,26 @@ def _analyse(
     project = store.get_project(project_id) if project_id is not None else None
     learned_terms = store.project_vocabulary(project_id) if project_id is not None else []
     embeddings: dict[str, Any] = {}
-    tracker.start("transcribe", "Transcrevendo áudio")
+    tracker.start("model", "Carregando modelo Whisper", determinate=False)
+    model_ready_reported = False
+    transcribe_started = False
+
+    def start_transcription() -> None:
+        nonlocal transcribe_started
+        if transcribe_started:
+            return
+        if not model_ready_reported:
+            tracker.update(1.0, "Modelo Whisper carregado")
+        tracker.start("transcribe", "Transcrevendo áudio")
+        transcribe_started = True
+
+    def model_progress(fraction: float | None, detail: str) -> None:
+        nonlocal model_ready_reported
+        tracker.update(fraction, detail)
+        if fraction is not None and fraction >= 1.0:
+            model_ready_reported = True
+            start_transcription()
+
     duration = tracks.duration
 
     def transcription_progress(
@@ -156,8 +176,9 @@ def _analyse(
         )
 
     if tracks.mic is not None:
-        _model = transcribe_mod.load_model(settings)
+        _model = transcribe_mod.load_model(settings, on_progress=model_progress)
         try:
+            start_transcription()
             try:
                 mic_segs = transcribe_mod.transcribe_wav(
                     _model,
@@ -197,7 +218,9 @@ def _analyse(
                     0.0, 1.0, "Transcrevendo reunião"
                 ),
                 hotwords=learned_terms,
+                on_model_progress=model_progress,
             )
+            start_transcription()
         except Exception as exc:
             raise RuntimeError(f"Erro ao transcrever: {exc}") from exc
         diarize_input = tracks.mixed

@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import gc
+import importlib
+import threading
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -14,6 +17,18 @@ if TYPE_CHECKING:
     from faster_whisper import WhisperModel
 
 TranscribeProgress = Callable[[float, float], None]
+ModelProgressCallback = Callable[[float | None, str], None]
+
+_MODEL_LOAD_LOCK = threading.Lock()
+_MODEL_PROGRESS_INTERVAL_S = 0.25
+
+
+def _format_bytes(value: float | int | None) -> str:
+    size = max(float(value or 0), 0.0)
+    for unit in ("B", "KB", "MB", "GB"):
+        if size < 1024 or unit == "GB":
+            return f"{size:.0f} {unit}" if unit == "B" else f"{size:.1f} {unit}"
+        size /= 1024
 
 
 def _preload_cuda12_libs() -> None:
@@ -39,11 +54,15 @@ def _preload_cuda12_libs() -> None:
                 pass  # sem a lib, o fallback CPU do init cobre
 
 
-def load_model(settings: Settings) -> WhisperModel:
+def load_model(
+    settings: Settings,
+    on_progress: ModelProgressCallback | None = None,
+) -> WhisperModel:
     """Cria WhisperModel com fallback automático CUDA→CPU/int8.
 
     O caller é responsável por chamar ``release_model`` quando terminar.
     Permite uma única instância para transcrições sequenciais (multi-track).
+    ``on_progress`` recebe o avanço do download/carregamento do modelo.
     """
     from faster_whisper import WhisperModel as _WhisperModel  # import pesado: lazy
     from rich.console import Console
@@ -51,23 +70,104 @@ def load_model(settings: Settings) -> WhisperModel:
     _preload_cuda12_libs()
     console = Console(stderr=True)
 
-    try:
-        return _WhisperModel(
-            settings.whisper_model,
-            device=settings.device,
-            compute_type=settings.compute_type,
-        )
-    except RuntimeError:
-        console.print(
-            f"[yellow]Aviso: falha ao inicializar "
-            f"{settings.device}/{settings.compute_type}. "
-            f"Usando CPU/int8.[/yellow]"
-        )
-        return _WhisperModel(
-            settings.whisper_model,
-            device="cpu",
-            compute_type="int8",
-        )
+    def construct() -> WhisperModel:
+        try:
+            return _WhisperModel(
+                settings.whisper_model,
+                device=settings.device,
+                compute_type=settings.compute_type,
+            )
+        except RuntimeError:
+            console.print(
+                f"[yellow]Aviso: falha ao inicializar "
+                f"{settings.device}/{settings.compute_type}. "
+                f"Usando CPU/int8.[/yellow]"
+            )
+            return _WhisperModel(
+                settings.whisper_model,
+                device="cpu",
+                compute_type="int8",
+            )
+
+    if on_progress is None:
+        return construct()
+
+    with _MODEL_LOAD_LOCK:
+        report_lock = threading.Lock()
+        last_report_at = 0.0
+
+        def report(
+            fraction: float | None,
+            detail: str,
+            *,
+            force: bool = False,
+        ) -> None:
+            nonlocal last_report_at
+            with report_lock:
+                now = time.monotonic()
+                if not force and now - last_report_at < _MODEL_PROGRESS_INTERVAL_S:
+                    return
+                last_report_at = now
+                on_progress(fraction, detail)
+
+        fw_utils = importlib.import_module("faster_whisper.utils")
+        fw_transcribe = importlib.import_module("faster_whisper.transcribe")
+        original_tqdm = fw_utils.disabled_tqdm
+        original_download = fw_transcribe.download_model
+
+        class ProgressTqdm(original_tqdm):
+            def __init__(self, *args, **kwargs):
+                self._reports_model = (
+                    kwargs.get("name") == "huggingface_hub.snapshot_download"
+                )
+                super().__init__(*args, **kwargs)
+                self._emit_model_progress()
+
+            def _emit_model_progress(self) -> None:
+                if not self._reports_model:
+                    return
+                total = getattr(self, "total", None)
+                downloaded = getattr(self, "n", 0)
+                if total and total > 0:
+                    fraction = min(max(float(downloaded) / total, 0.0), 1.0)
+                    detail = (
+                        f"Baixando modelo Whisper · {_format_bytes(downloaded)} / "
+                        f"{_format_bytes(total)} ({fraction:.0%})"
+                    )
+                else:
+                    fraction = None
+                    detail = f"Baixando modelo Whisper · {_format_bytes(downloaded)}"
+                report(fraction, detail)
+
+            def update(self, n=1):
+                self.n += n or 0
+                self._emit_model_progress()
+
+            def refresh(self, *args, **kwargs):
+                result = super().refresh(*args, **kwargs)
+                self._emit_model_progress()
+                return result
+
+        def download_with_progress(*args, **kwargs):
+            report(None, "Baixando modelo Whisper…", force=True)
+            result = original_download(*args, **kwargs)
+            report(
+                None,
+                "Download concluído; carregando modelo Whisper…",
+                force=True,
+            )
+            return result
+
+        fw_utils.disabled_tqdm = ProgressTqdm
+        fw_transcribe.download_model = download_with_progress
+        try:
+            report(None, "Carregando modelo Whisper…", force=True)
+            model = construct()
+            report(1.0, "Modelo Whisper carregado", force=True)
+            return model
+        finally:
+            fw_utils.disabled_tqdm = original_tqdm
+            fw_transcribe.download_model = original_download
 
 
 def release_model(model: WhisperModel) -> None:
@@ -130,6 +230,7 @@ def transcribe(
     settings: Settings,
     on_progress: TranscribeProgress | None = None,
     hotwords: list[str] | None = None,
+    on_model_progress: ModelProgressCallback | None = None,
 ) -> list[TranscriptSegment]:
     """Cria modelo, transcreve e libera VRAM num único call.
 
@@ -137,7 +238,11 @@ def transcribe(
     ``load_model`` / ``transcribe_wav`` / ``release_model`` diretamente.
     Fallback automático para CPU/int8 se a inicialização CUDA falhar.
     """
-    model = load_model(settings)
+    model = (
+        load_model(settings, on_progress=on_model_progress)
+        if on_model_progress is not None
+        else load_model(settings)
+    )
     try:
         return transcribe_wav(model, wav, settings, on_progress, hotwords)
     finally:

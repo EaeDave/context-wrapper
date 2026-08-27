@@ -3,7 +3,10 @@
 from __future__ import annotations
 from collections.abc import Callable
 
-import fcntl
+try:
+    import fcntl
+except ImportError:  # Windows não oferece reflink via fcntl.
+    fcntl = None
 import shutil
 from pathlib import Path
 
@@ -42,12 +45,13 @@ def import_original(
 
     if source.resolve() != dest.resolve():
         cloned = False
-        try:
-            with source.open("rb") as src, dest.open("wb") as dst:
-                fcntl.ioctl(dst.fileno(), _FICLONE, src.fileno())
-            cloned = True
-        except OSError:
-            dest.unlink(missing_ok=True)
+        if fcntl is not None:
+            try:
+                with source.open("rb") as src, dest.open("wb") as dst:
+                    fcntl.ioctl(dst.fileno(), _FICLONE, src.fileno())
+                cloned = True
+            except OSError:
+                dest.unlink(missing_ok=True)
 
         if not cloned:
             total = max(source.stat().st_size, 1)

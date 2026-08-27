@@ -37,6 +37,11 @@ def _ffprobe_run(cmd: list[str]) -> subprocess.CompletedProcess[str]:
             text=True,
             timeout=_FFPROBE_TIMEOUT_S,
         )
+    except FileNotFoundError as exc:
+        raise RuntimeError(
+            "ffprobe não encontrado. Instale o FFmpeg e coloque "
+            "ffprobe.exe no PATH."
+        ) from exc
     except subprocess.TimeoutExpired as exc:
         raise RuntimeError(
             f"ffprobe timeout após {_FFPROBE_TIMEOUT_S:.0f}s — arquivo corrompido ou ilegível?"
@@ -68,6 +73,24 @@ def _ffmpeg_timeout_error(limit: float) -> RuntimeError:
     return RuntimeError(
         f"ffmpeg timeout após {limit:.0f}s — arquivo corrompido ou travado?"
     )
+
+
+def _report_ffmpeg_progress(
+    raw: bytes,
+    *,
+    duration: float | None,
+    on_progress: AudioProgress | None,
+) -> None:
+    if on_progress is None or not duration or duration <= 0:
+        return
+    line = raw.decode("utf-8", errors="replace")
+    if not line.startswith("out_time_us="):
+        return
+    try:
+        elapsed = int(line.split("=", 1)[1]) / 1_000_000
+    except ValueError:
+        return
+    on_progress(min(elapsed / duration, 1.0))
 
 
 @functools.lru_cache(maxsize=1)
@@ -132,76 +155,86 @@ def _run_ffmpeg(
 
     ``timeout`` em segundos; se omitido, deriva da duração do media.
 
-    Progress é lido com ``select`` + pipe non-blocking: se o ffmpeg fica mudo
-    (sem linhas novas), o deadline ainda mata o processo. Iterar ``for line in
-    stdout`` bloquearia para sempre nesse caso.
+    Em POSIX, o progresso é lido com ``select`` + pipe non-blocking. No
+    Windows, pipes não podem ser usados com ``select``; stdout é descartado e
+    o processo é acompanhado por polling até o deadline.
     """
     limit = timeout if timeout is not None else _ffmpeg_timeout(duration)
     deadline = time.monotonic() + limit
     with tempfile.TemporaryFile(mode="w+b") as errors:
-        proc = subprocess.Popen(
-            ["ffmpeg", "-y", "-progress", "pipe:1", "-nostats", *args],
-            stdout=subprocess.PIPE,
-            stderr=errors,
-        )
-        assert proc.stdout is not None
-        fd = proc.stdout.fileno()
-        os.set_blocking(fd, False)
-        buf = b""
+        try:
+            proc = subprocess.Popen(
+                ["ffmpeg", "-y", "-progress", "pipe:1", "-nostats", *args],
+                stdout=subprocess.DEVNULL if os.name == "nt" else subprocess.PIPE,
+                stderr=errors,
+            )
+        except FileNotFoundError as exc:
+            raise RuntimeError(
+                "ffmpeg não encontrado. Instale o FFmpeg e coloque "
+                "ffmpeg.exe no PATH."
+            ) from exc
+
         returncode: int | None = None
         try:
-            while True:
-                remaining = deadline - time.monotonic()
-                if remaining <= 0:
-                    _kill_process(proc)
-                    raise _ffmpeg_timeout_error(limit)
-
-                ready, _, _ = select.select(
-                    [fd], [], [], min(_FFMPEG_POLL_S, remaining)
-                )
-                if ready:
-                    try:
-                        chunk = os.read(fd, 8192)
-                    except BlockingIOError:
-                        chunk = b""
-                    if chunk:
-                        buf += chunk
-                        while b"\n" in buf:
-                            raw, buf = buf.split(b"\n", 1)
-                            line = raw.decode("utf-8", errors="replace")
-                            if (
-                                not line.startswith("out_time_us=")
-                                or not duration
-                                or duration <= 0
-                            ):
-                                continue
-                            try:
-                                elapsed = int(line.split("=", 1)[1]) / 1_000_000
-                            except ValueError:
-                                continue
-                            if on_progress is not None:
-                                on_progress(min(elapsed / duration, 1.0))
-                    elif proc.poll() is not None:
-                        # EOF real (pipe fechado + processo terminou)
+            if os.name == "nt":
+                while True:
+                    returncode = proc.poll()
+                    if returncode is not None:
                         break
-                elif proc.poll() is not None:
-                    # select timeout e processo já saiu — drena resto e sai
-                    while True:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        _kill_process(proc)
+                        raise _ffmpeg_timeout_error(limit)
+                    time.sleep(min(_FFMPEG_POLL_S, remaining))
+            else:
+                assert proc.stdout is not None
+                fd = proc.stdout.fileno()
+                os.set_blocking(fd, False)
+                buf = b""
+                while True:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        _kill_process(proc)
+                        raise _ffmpeg_timeout_error(limit)
+
+                    ready, _, _ = select.select(
+                        [fd], [], [], min(_FFMPEG_POLL_S, remaining)
+                    )
+                    if ready:
                         try:
                             chunk = os.read(fd, 8192)
                         except BlockingIOError:
+                            chunk = b""
+                        if chunk:
+                            buf += chunk
+                            while b"\n" in buf:
+                                raw, buf = buf.split(b"\n", 1)
+                                _report_ffmpeg_progress(
+                                    raw,
+                                    duration=duration,
+                                    on_progress=on_progress,
+                                )
+                        elif proc.poll() is not None:
+                            # EOF real (pipe fechado + processo terminou)
                             break
-                        if not chunk:
-                            break
-                        buf += chunk
-                    break
+                    elif proc.poll() is not None:
+                        # select timeout e processo já saiu — drena resto e sai
+                        while True:
+                            try:
+                                chunk = os.read(fd, 8192)
+                            except BlockingIOError:
+                                break
+                            if not chunk:
+                                break
+                            buf += chunk
+                        break
 
-            remaining = max(0.1, deadline - time.monotonic())
-            try:
-                returncode = proc.wait(timeout=remaining)
-            except subprocess.TimeoutExpired:
-                _kill_process(proc)
-                raise _ffmpeg_timeout_error(limit) from None
+                remaining = max(0.1, deadline - time.monotonic())
+                try:
+                    returncode = proc.wait(timeout=remaining)
+                except subprocess.TimeoutExpired:
+                    _kill_process(proc)
+                    raise _ffmpeg_timeout_error(limit) from None
         except Exception:
             if proc.poll() is None:
                 _kill_process(proc)

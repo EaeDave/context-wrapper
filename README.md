@@ -143,6 +143,12 @@ Ou valide os pré-requisitos e instale todas as dependências Python/frontend co
 ```sh
 ./scripts/setup.sh
 ```
+No Windows, execute no PowerShell para instalar automaticamente `uv`, Bun e
+FFmpeg (incluindo `ffprobe`), sincronizar as dependências Python e gerar a SPA:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\setup.ps1
+```
 
 ### 1. Token Hugging Face (diarização)
 

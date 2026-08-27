@@ -22,6 +22,12 @@ def test_ffprobe_timeout_raises_clear_error() -> None:
             audio.probe_audio_streams(Path("/tmp/x.mkv"))
 
 
+
+def test_ffprobe_missing_raises_actionable_error() -> None:
+    with patch("meet.audio.subprocess.run", side_effect=FileNotFoundError):
+        with pytest.raises(RuntimeError, match="ffprobe não encontrado.*PATH"):
+            audio.probe_audio_streams(Path("/tmp/x.mkv"))
+
 def _fake_popen_with_pipe(
     *,
     pipe_r: int,
@@ -148,5 +154,9 @@ def test_run_ffmpeg_reports_progress_and_exits_clean() -> None:
     except OSError:
         pass
 
-    assert any(p == 0.5 for p in seen)
+    if os.name == "nt":
+        # Windows não aceita pipes em select(); o branch portátil só reporta o fim.
+        assert seen == [1.0]
+    else:
+        assert any(p == 0.5 for p in seen)
     assert seen[-1] == 1.0

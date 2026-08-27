@@ -1152,7 +1152,14 @@ def test_analyse_propaga_callback_da_extracao_ao_tracker(
         ),
     )
     segments = [TranscriptSegment(0, 1, "Tarefa", speaker="me")]
-    monkeypatch.setattr(transcribe_mod, "transcribe", lambda *_args, **_kwargs: segments)
+    def fake_transcribe(*_args, **kwargs):
+        on_model_progress = kwargs["on_model_progress"]
+        on_model_progress(None, "Baixando modelo Whisper…")
+        on_model_progress(0.5, "Baixando modelo Whisper · 1.0 GB / 2.0 GB (50%)")
+        on_model_progress(1.0, "Modelo Whisper carregado")
+        return segments
+
+    monkeypatch.setattr(transcribe_mod, "transcribe", fake_transcribe)
     monkeypatch.setattr(diarize_mod, "diarize", lambda *_args, **_kwargs: ([], {}))
     monkeypatch.setattr(merge_mod, "assign_speakers", lambda current, _turns: current)
     monkeypatch.setattr(merge_mod, "rename_speakers", lambda current, _mapping: current)
@@ -1176,6 +1183,7 @@ def test_analyse_propaga_callback_da_extracao_ao_tracker(
         (
             StepSpec("auth", "Autenticar", 1.0),
             StepSpec("audio", "Áudio", 1.0),
+            StepSpec("model", "Modelo", 1.0),
             StepSpec("transcribe", "Transcrever", 1.0),
             StepSpec("diarize", "Diarizar", 1.0),
             StepSpec("speakers", "Vozes", 1.0),
@@ -1197,6 +1205,13 @@ def test_analyse_propaga_callback_da_extracao_ao_tracker(
         tracker=tracker,
     )
 
+    model_updates = [update for update in updates if update.step == "model"]
+    assert [(update.step_percent, update.detail) for update in model_updates] == [
+        (None, "Carregando modelo Whisper"),
+        (None, "Baixando modelo Whisper…"),
+        (50.0, "Baixando modelo Whisper · 1.0 GB / 2.0 GB (50%)"),
+        (100.0, "Modelo Whisper carregado"),
+    ]
     llm_updates = [update for update in updates if update.step == "llm"]
     assert [(update.step_percent, update.detail) for update in llm_updates[-3:]] == [
         (50.0, "Analisando bloco 2 de 4"),

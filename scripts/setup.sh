@@ -2,7 +2,7 @@
 set -euo pipefail
 
 missing=()
-for command in uv bun ffmpeg; do
+for command in uv bun ffmpeg ffprobe; do
   command -v "$command" >/dev/null 2>&1 || missing+=("$command")
 done
 

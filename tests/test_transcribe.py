@@ -8,6 +8,7 @@ Contratos verificados:
 
 from __future__ import annotations
 
+import importlib
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -170,6 +171,60 @@ def test_transcribe_releases_on_error() -> None:
     assert released[0] is fake
 
 
+def test_transcribe_forwards_model_progress_callback() -> None:
+    """transcribe() encaminha o progresso do download ao carregamento do modelo."""
+    from meet import transcribe as mod
+
+    s = _settings()
+    fake = _make_model_mock()
+    def callback(_fraction, _detail):
+        pass
+    with (
+        patch.object(mod, "load_model", return_value=fake) as mock_load,
+        patch.object(mod, "release_model"),
+    ):
+        mod.transcribe(Path("x.wav"), s, on_model_progress=callback)
+
+    mock_load.assert_called_once_with(s, on_progress=callback)
+
+
+
+
+def test_load_model_reports_download_progress(monkeypatch: pytest.MonkeyPatch) -> None:
+    """load_model expõe bytes baixados e conclusão ao tracker do job."""
+    import faster_whisper
+
+    from meet import transcribe as mod
+
+    fw_utils = importlib.import_module("faster_whisper.utils")
+    fw_transcribe = importlib.import_module("faster_whisper.transcribe")
+    monkeypatch.setattr(mod, "_preload_cuda12_libs", lambda: None)
+    monkeypatch.setattr(mod, "_MODEL_PROGRESS_INTERVAL_S", 0.0)
+
+    def fake_download(*_args, **_kwargs):
+        bar = fw_utils.disabled_tqdm(
+            total=100,
+            initial=0,
+            name="huggingface_hub.snapshot_download",
+        )
+        bar.update(25)
+        bar.close()
+        return "fake-model"
+
+    class FakeWhisperModel:
+        def __init__(self, *_args, **_kwargs):
+            fw_transcribe.download_model("large-v3")
+
+    events: list[tuple[float | None, str]] = []
+    with (
+        patch.object(faster_whisper, "WhisperModel", FakeWhisperModel),
+        patch.object(fw_transcribe, "download_model", fake_download),
+    ):
+        mod.load_model(_settings(), on_progress=lambda f, d: events.append((f, d)))
+
+    assert events[0] == (None, "Carregando modelo Whisper…")
+    assert any(fraction == 0.25 and "25 B / 100 B" in detail for fraction, detail in events)
+    assert events[-1] == (1.0, "Modelo Whisper carregado")
 # ---------------------------------------------------------------------------
 # C. Pipeline multi-track — um modelo, release antes do diarize
 # ---------------------------------------------------------------------------
@@ -213,7 +268,9 @@ def test_multitrack_loads_model_once_and_releases() -> None:
             tracker=MagicMock(),
         )
 
-    mock_load.assert_called_once_with(s)
+    mock_load.assert_called_once()
+    assert mock_load.call_args.args == (s,)
+    assert mock_load.call_args.kwargs["on_progress"] is not None
     mock_release.assert_called_once_with(fake_model)
     # transcribe_wav chamado para mic e depois para others (mesma instância)
     assert mock_twav.call_count == 2
