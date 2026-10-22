@@ -179,6 +179,15 @@ export const deleteHfToken = (): Promise<{ ok: true }> =>
 export const setLlm = (provider: string, model: string): Promise<{ ok: true }> =>
   request("PUT", "/api/settings/llm", { provider, model })
 
+export const testLlm = (provider: string, model: string): Promise<{
+  ok: boolean
+  provider: string
+  model: string
+  latency_ms: number
+  response: string
+  detail: string
+}> => request("POST", "/api/settings/llm/test", { provider, model })
+
 export const anthropicAuthorize = (): Promise<AuthorizeResult> =>
   request("POST", "/api/auth/anthropic/authorize")
 

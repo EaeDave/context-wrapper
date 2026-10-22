@@ -96,13 +96,23 @@ gravação (OBS) ──> wav 16k ──> transcrição + diarização ──> LL
   Com modelo vazio, o app escolhe o primeiro modelo visível e suportado no
   catálogo da conta; um modelo explícito continua prevalecendo. **Endpoints
   internos:** `/api/auth/openai/*`.
-- Em Configurações, o modelo é escolhido visualmente por provider. Anthropic e
-  Claude Code usam um catálogo de referência; OpenAI e Ollama atualizam a lista
-  com os modelos disponíveis na conta ou instalação. “Automático” preserva o
-  default do provider, e “Outro modelo” aceita um ID canônico explícito sem
-  reescrevê-lo. Falha de descoberta não bloqueia a configuração: a interface
-  mantém referências locais e mostra o aviso. **Endpoint interno:**
-  `GET /api/settings/models?provider=...`.
+- Em Configurações, o modelo é escolhido visualmente por provider. Anthropic,
+  OpenAI e Ollama consultam o catálogo remoto quando há credenciais ou instalação
+  disponível; Claude Code usa aliases de referência. A lista é revalidada ao voltar
+  à janela após um minuto e também pelo botão “Atualizar”. “Outro modelo” mostra
+  um exemplo do ID canônico do provider. IDs explícitos continuam prevalecendo;
+  salvar “Automático” mantém o modelo vazio, sem fixar o ID exibido. Falha de
+  descoberta mantém referências locais com aviso. O catálogo da API Anthropic não
+  garante acesso pela assinatura: use “Testar modelo” para confirmar. **Endpoint
+  interno:** `GET /api/settings/models?provider=...`.
+- “Testar modelo” gera uma resposta curta pelo mesmo provider usado nas reuniões,
+  com a seleção atual da tela, sem exigir salvar nem alterar a configuração.
+  Exibe o ID resolvido, o tempo e a resposta ou erro; resposta vazia não é sucesso.
+  O teste consome cota ou créditos e envia somente uma mensagem sintética, sem
+  dados de reuniões. Os botões “Testar” nas seções de credenciais continuam
+  verificando apenas a conexão. **Endpoint interno:**
+  `POST /api/settings/llm/test` com `{provider, model}`; modelo vazio resolve
+  “Automático”.
 - Jobs são executados em fila, um por vez, porque Whisper e pyannote compartilham
   GPU. O estado é persistido; jobs interrompidos por reinício do servidor viram
   erro em vez de serem retomados silenciosamente. **Endpoints internos:**

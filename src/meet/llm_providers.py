@@ -16,6 +16,7 @@ import httpx
 
 from .config import Settings
 from .model_catalog import (
+    ANTHROPIC_DEFAULT_MODEL,
     CODEX_BACKEND as _CODEX_BACKEND,
     CODEX_CLIENT_VERSION as _CODEX_CLIENT_VERSION,
     CODEX_FALLBACK_MODEL as _CODEX_FALLBACK_MODEL,
@@ -108,7 +109,7 @@ class LLMProvider(ABC):
 class AnthropicProvider(LLMProvider):
     def __init__(self, api_key: str, model: str) -> None:
         self._api_key = api_key
-        self._model = model or "claude-sonnet-5"
+        self._model = model or ANTHROPIC_DEFAULT_MODEL
 
     def complete(self, system: str, user: str) -> str:
         import anthropic
@@ -164,7 +165,7 @@ class AnthropicProvider(LLMProvider):
 class OpenAIProvider(LLMProvider):
     def __init__(self, api_key: str, model: str) -> None:
         self._api_key = api_key
-        self._model = model or "gpt-4o"
+        self._model = model or _CODEX_FALLBACK_MODEL
 
     def complete(self, system: str, user: str) -> str:
         import openai
@@ -458,7 +459,7 @@ class AnthropicOAuthProvider(LLMProvider):
 
     def __init__(self, settings: Settings) -> None:
         self._settings = settings
-        self._model = settings.llm_model or "claude-sonnet-5"
+        self._model = settings.llm_model or ANTHROPIC_DEFAULT_MODEL
 
     def complete(self, system: str, user: str) -> str:
         import httpx

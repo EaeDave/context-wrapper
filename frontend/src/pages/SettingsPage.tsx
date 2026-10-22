@@ -230,6 +230,7 @@ export default function SettingsPage() {
     queryKey: ["llm-models", llmProvider],
     queryFn: () => api.getLlmModels(llmProvider),
     enabled: Boolean(llmProvider),
+    staleTime: 60_000,
     retry: 2,
     retryDelay: (attempt) => 500 * 2 ** attempt,
   })
@@ -243,14 +244,17 @@ export default function SettingsPage() {
   const modelSelectValue = showingCustomModel
     ? "__custom__"
     : llmModel || "__default__"
+  const customModelExample = modelCatalog?.default_model || modelCatalog?.models[0]?.id
 
   function changeLlmProvider(provider: string) {
+    testLlm.reset()
     setLlmProvider(provider)
     setLlmModel("")
     setLlmCustomModel(false)
   }
 
   function changeLlmModel(value: string) {
+    testLlm.reset()
     if (value === "__default__") {
       setLlmModel("")
       setLlmCustomModel(false)
@@ -264,13 +268,19 @@ export default function SettingsPage() {
   }
 
   const saveLlm = useMutation({
-    mutationFn: () => api.setLlm(llmProvider, llmModel),
+    mutationFn: () => api.setLlm(llmProvider, llmModel.trim()),
     onSuccess: () => {
       toast.success("Configuração de LLM salva")
       queryClient.invalidateQueries({ queryKey: ["settings"] })
     },
     onError: (err: Error) =>
       toast.error("Erro ao salvar LLM", { description: err.message }),
+  })
+
+  const testLlm = useMutation({
+    mutationFn: () => api.testLlm(llmProvider, llmModel.trim()),
+    onError: (err: Error) =>
+      toast.error("Erro ao testar modelo", { description: err.message }),
   })
 
   // ── Transcrição & diarização (tuning) ────────────────────────────────────
@@ -792,7 +802,7 @@ export default function SettingsPage() {
           <div className="grid gap-3">
             <div className="space-y-1.5">
               <Label htmlFor="llm-provider">Provider</Label>
-              <Select value={llmProvider} onValueChange={changeLlmProvider}>
+              <Select value={llmProvider} onValueChange={changeLlmProvider} disabled={testLlm.isPending}>
                 <SelectTrigger id="llm-provider">
                   <SelectValue placeholder="Selecionar provider" />
                 </SelectTrigger>
@@ -808,16 +818,27 @@ export default function SettingsPage() {
             <div className="space-y-1.5">
               <div className="flex items-center justify-between gap-2">
                 <Label htmlFor="llm-model">Modelo</Label>
-                {modelCatalog && (
-                  <Badge variant="outline" className="font-normal text-muted-foreground">
-                    {modelCatalog.source === "provider" ? "Catálogo da conta" : "Modelos de referência"}
-                  </Badge>
-                )}
+                <div className="flex items-center gap-2">
+                  {modelCatalog && (
+                    <Badge variant="outline" className="font-normal text-muted-foreground">
+                      {modelCatalog.source === "provider" ? "Catálogo da conta" : "Modelos de referência"}
+                    </Badge>
+                  )}
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    disabled={!llmProvider || modelsFetching || testLlm.isPending}
+                    onClick={() => refetchModels()}
+                  >
+                    {modelsFetching ? "Atualizando…" : "Atualizar"}
+                  </Button>
+                </div>
               </div>
               <Select
                 value={modelSelectValue}
                 onValueChange={changeLlmModel}
-                disabled={!llmProvider || modelsLoading}
+                disabled={!llmProvider || modelsLoading || testLlm.isPending}
               >
                 <SelectTrigger id="llm-model">
                   <SelectValue placeholder={modelsLoading ? "Carregando modelos…" : "Selecionar modelo"} />
@@ -839,9 +860,13 @@ export default function SettingsPage() {
               {showingCustomModel && (
                 <Input
                   aria-label="ID personalizado do modelo"
-                  placeholder="Digite o ID exato do modelo"
+                  placeholder={customModelExample ? `Ex.: ${customModelExample}` : "Digite o ID exato do modelo"}
                   value={llmModel}
-                  onChange={(event) => setLlmModel(event.target.value)}
+                  disabled={testLlm.isPending}
+                  onChange={(event) => {
+                    testLlm.reset()
+                    setLlmModel(event.target.value)
+                  }}
                   autoFocus
                 />
               )}
@@ -867,29 +892,39 @@ export default function SettingsPage() {
                 </p>
               )}
               <p className="text-xs text-muted-foreground">
-                Automático acompanha o modelo recomendado pelo provider. O ID exato é salvo sem alteração.
+                Automático acompanha o modelo recomendado pelo provider. Informe o ID exato, não o nome de exibição.
               </p>
             </div>
           </div>
           <div className="flex items-center gap-2">
             <Button
               onClick={() => saveLlm.mutate()}
-              disabled={!llmProvider || saveLlm.isPending}
+              disabled={!llmProvider || saveLlm.isPending || testLlm.isPending || (showingCustomModel && !llmModel.trim())}
             >
               Salvar
             </Button>
-            {llmProvider && llmProvider !== "claude-code" && (
-              <Button
-                variant="outline"
-                disabled={testMutation.isPending}
-                onClick={() => testMutation.mutate(llmProvider)}
-              >
-                {testMutation.isPending && testMutation.variables === llmProvider ? (
-                  <><Loader2 className="size-3.5 mr-1.5 animate-spin" />Testando…</>
-                ) : "Testar"}
-              </Button>
-            )}
+            <Button
+              variant="outline"
+              disabled={!llmProvider || modelsLoading || testLlm.isPending || saveLlm.isPending || (showingCustomModel && !llmModel.trim())}
+              onClick={() => testLlm.mutate()}
+            >
+              {testLlm.isPending ? (
+                <><Loader2 className="size-3.5 mr-1.5 animate-spin" />Testando…</>
+              ) : "Testar modelo"}
+            </Button>
           </div>
+          <p className="text-xs text-muted-foreground">
+            Testa a seleção acima sem salvar. Envia uma mensagem curta e consome cota ou créditos do provider.
+          </p>
+          {testLlm.data && (
+            <div role="status" className={`rounded-md border p-3 text-sm space-y-1 ${testLlm.data.ok ? "border-emerald-500/40" : "border-destructive/40"}`}>
+              <p className="font-medium break-all">
+                {testLlm.data.ok ? "Modelo respondeu" : "Falha no modelo"} — {testLlm.data.provider} / {testLlm.data.model || "Automático"} · {(testLlm.data.latency_ms / 1000).toFixed(2)} s
+              </p>
+              {testLlm.data.response && <p className="break-words">Resposta: {testLlm.data.response}</p>}
+              {!testLlm.data.ok && <p className="text-destructive break-words">{testLlm.data.detail}</p>}
+            </div>
+          )}
         </CardContent>
       </Card>
 

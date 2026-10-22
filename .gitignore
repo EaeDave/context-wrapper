@@ -20,3 +20,4 @@ src/meet/web/dist/
 
 # Artefatos do harness de agente
 omp-session-*.html
+.codegraph/

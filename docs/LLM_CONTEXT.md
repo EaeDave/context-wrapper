@@ -13,13 +13,15 @@
 - Job lifecycle, structured progress, and interruption recovery → `README.md#regras-do-produto`, `src/meet/progress.py`, `src/meet/web/jobs.py`, `tests/test_progress.py`, `tests/test_jobs.py`; **endpoints internos:** `/api/jobs/*`.
 - Claude OAuth connection lifecycle → `README.md#regras-do-produto`, `src/meet/anthropic_oauth.py`, `src/meet/auth_store.py`, `tests/test_settings_local.py`, `tests/test_auth_store.py` (persistência/refresh unitário; cobertura HTTP Anthropic ainda assimétrica vs OpenAI); **endpoints internos:** `/api/auth/anthropic/*`.
 - ChatGPT/Codex OAuth lifecycle, model discovery and Responses transport → `README.md#regras-do-produto`, `src/meet/openai_oauth.py`, `src/meet/extract.py`, `tests/test_openai_oauth.py`, `tests/test_extract.py`; **endpoints internos:** `/api/auth/openai/*`.
-- Visual LLM model catalog and provider-specific discovery → `README.md#regras-do-produto`, `src/meet/model_catalog.py`, `src/meet/extract.py`, `frontend/src/pages/SettingsPage.tsx`, `tests/test_openai_oauth.py`; **endpoint interno:** `GET /api/settings/models?provider=...`.
+- Visual LLM model catalog, provider-specific discovery and unsaved model probes → `README.md#regras-do-produto`, `src/meet/model_catalog.py`, `src/meet/llm_providers.py`, `frontend/src/pages/SettingsPage.tsx`, `tests/test_model_catalog.py`, `tests/test_llm_probe.py`; **endpoints internos:** `GET /api/settings/models?provider=...`, `POST /api/settings/llm/test`.
 
 ## Non-inferable technical facts
 
 - Anthropic Claude Pro/Max OAuth refresh tokens rotate and are effectively single-use. Every successful refresh must persist the returned `refresh_token`; reusing the previous token returns `invalid_grant`.
 - A refresh token that already returns `invalid_grant` cannot be repaired locally. The user must complete one new OAuth authorization, after which automatic rotation resumes.
 - O backend ChatGPT/Codex exige uma versão compatível do protocolo no catálogo e nas chamadas Responses. A integração declara a versão Codex cujo wire format implementa; não deve usar a versão do produto `context-wrapper` nesse header.
+- O catálogo Codex é filtrado pela versão declarada do cliente: com a mesma conta, `0.144.4` expôs apenas GPT-5.6, enquanto `0.163.0` também expôs GPT-6.1 Sol e a família GPT-6. A versão não deve acompanhar automaticamente releases do Codex sem validar o transporte; novos IDs já entram por descoberta remota quando compatíveis.
+- A descoberta Anthropic usa a Models API, inclusive com OAuth quando aceito. Esse catálogo não comprova acesso de assinatura a cada modelo; o teste de geração é a verificação efetiva. Falha de descoberta preserva referências locais com aviso.
 
 ## Conflicts and unknowns
 

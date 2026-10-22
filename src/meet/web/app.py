@@ -10,6 +10,7 @@ import os
 import re
 import threading
 import time
+from dataclasses import replace
 from pathlib import Path
 from typing import Annotated, AsyncGenerator, Literal
 from urllib.parse import urlparse
@@ -1510,6 +1511,55 @@ def create_app() -> FastAPI:
         settings = load_settings()
         save_local_settings({"llm_provider": body.provider, "llm_model": body.model}, settings)
         return {"ok": True}
+
+    @app.post("/api/settings/llm/test")
+    def api_test_llm(body: LLMSettingsBody) -> dict:
+        """Gera uma resposta com a seleção da tela, sem salvar configurações."""
+        import httpx
+
+        from ..llm_providers import get_provider
+
+        provider = body.provider.strip().lower()
+        if provider not in _VALID_LLM_PROVIDERS:
+            raise HTTPException(400, f"Provider inválido: {provider!r}")
+        settings = load_settings()
+        model = body.model.strip()
+        started = time.monotonic()
+        response = ""
+        try:
+            if not model:
+                model = str(get_model_catalog(settings, provider)["default_model"])
+            selected = replace(settings, llm_provider=provider, llm_model=model)
+            response = get_provider(selected).complete(
+                "Este é um teste de disponibilidade. Responda apenas OK, sem explicações.",
+                "Responda apenas OK.",
+            ).strip()
+            if not response:
+                raise RuntimeError("O modelo não retornou texto.")
+            ok = True
+            detail = "O modelo respondeu."
+        except Exception as exc:
+            ok = False
+            detail = str(exc)
+            if isinstance(exc, httpx.HTTPStatusError):
+                detail = f"HTTP {exc.response.status_code}: {exc.response.text[:500]}"
+
+        # Erros upstream podem repetir credenciais; nunca devolvê-las à interface.
+        secrets = [settings.anthropic_api_key, settings.openai_api_key]
+        for tokens in (load_tokens(settings), _oai.load_tokens(settings)):
+            if tokens:
+                secrets.extend(str(tokens.get(key) or "") for key in ("access", "refresh", "id_token"))
+        for secret in sorted(set(filter(None, secrets)), key=len, reverse=True):
+            detail = detail.replace(secret, "[redigido]")
+            response = response.replace(secret, "[redigido]")
+        return {
+            "ok": ok,
+            "provider": provider,
+            "model": model,
+            "latency_ms": round((time.monotonic() - started) * 1000),
+            "response": response[:240],
+            "detail": detail[:500],
+        }
 
     @app.put("/api/settings/tuning")
     def api_put_tuning(body: TuningBody) -> dict:

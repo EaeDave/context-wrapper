@@ -779,9 +779,9 @@ def test_get_provider_anthropic_no_credentials_raises(tmp_path) -> None:
         get_provider(s)
 
 
-def test_get_provider_openai_missing_credentials_raises() -> None:
+def test_get_provider_openai_missing_credentials_raises(tmp_path) -> None:
     """Sem OAuth nem API key, aponta para Configurações e variável de ambiente."""
-    s = Settings(llm_provider="openai", openai_api_key="")
+    s = Settings(llm_provider="openai", openai_api_key="", data_dir=tmp_path)
     with pytest.raises(ValueError, match="Configurações|OPENAI_API_KEY"):
         get_provider(s)
 

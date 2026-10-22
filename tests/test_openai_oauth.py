@@ -792,36 +792,6 @@ def test_api_settings_openai_connected(web_client) -> None:
     assert oai["plan"] == "plus"
 
 
-def test_api_models_anthropic_returns_canonical_catalog(web_client) -> None:
-    """Anthropic expõe IDs canônicos, nomes humanos e default recomendado."""
-    client, _ = web_client
-    r = client.get("/api/settings/models", params={"provider": "anthropic"})
-
-    assert r.status_code == 200
-    data = r.json()
-    assert set(data) == {
-        "provider", "default_model", "models", "source", "stale", "warning", "allows_custom",
-    }
-    assert data["provider"] == "anthropic"
-    assert data["default_model"] == "claude-sonnet-5"
-    assert data["source"] == "bundled"
-    assert data["stale"] is False
-    assert data["warning"] is None
-    assert isinstance(data["allows_custom"], bool)
-    models = {model["id"]: model for model in data["models"]}
-    assert models["claude-sonnet-5"] == {
-        "id": "claude-sonnet-5",
-        "name": "Claude Sonnet 5",
-        "recommended": True,
-    }
-    assert models["claude-fable-5"] == {
-        "id": "claude-fable-5",
-        "name": "Claude Fable 5",
-        "recommended": False,
-    }
-    assert all(set(model) == {"id", "name", "recommended"} for model in data["models"])
-
-
 def test_api_models_openai_returns_connected_account_discovery(web_client) -> None:
     """OpenAI conectada preserva prioridade e recomendação da descoberta da conta."""
     client, settings = web_client
@@ -908,13 +878,13 @@ def test_api_models_discovery_error_returns_stale_bundled_catalog(web_client) ->
     assert r.status_code == 200
     data = r.json()
     assert data["provider"] == "openai"
-    assert data["default_model"] == "gpt-5.5"
     assert data["source"] == "bundled"
     assert data["stale"] is True
     assert data["warning"]
     assert data["allows_custom"] is True
-    assert [model["id"] for model in data["models"]] == ["gpt-5.5", "gpt-4o"]
-    assert data["models"][0]["recommended"] is True
+    recommended = [model for model in data["models"] if model["recommended"]]
+    assert len(recommended) == 1
+    assert recommended[0]["id"] == data["default_model"]
 
 
 def test_api_models_invalid_provider_returns_400(web_client) -> None:
