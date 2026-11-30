@@ -20,8 +20,8 @@ dependencies = [
     # frontend SPA (React/Vite build)
     # jinja2 e python-multipart removidos (migração para API JSON + SPA)
     # exigidas pelo ctranslate2 (faster-whisper); pinadas ao stack cu128 do lock
-    "nvidia-cublas-cu12==12.8.4.1 ; sys_platform == 'linux'",
-    "nvidia-cudnn-cu12==9.19.0.56 ; sys_platform == 'linux'",
+    "nvidia-cublas-cu12==12.9.3.13 ; sys_platform == 'linux'",
+    "nvidia-cudnn-cu12==9.28.1.4 ; sys_platform == 'linux'",
 ]
 
 [project.scripts]
